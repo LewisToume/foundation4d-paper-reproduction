@@ -1,0 +1,11 @@
+{
+  "image_size": 28, "output_size": 8, "patch": 14,
+  "width": 32, "encoder_depth": 2, "encoder_heads": 4, "pretrained_encoder": false,
+  "aggregate_layers": 2, "aggregate_heads": 4, "aggregate_grid": 2,
+  "dense_channels": 8, "neck_channels": 16, "queries": 8,
+  "detection_layers": 2, "detection_heads": 4, "sampling_points": 2,
+  "denoising_groups": 1, "occupancy_roi": [-4,-4,-2,4,4,2],
+  "voxel_size": 1, "bev_grid": [2,2], "occupancy_layers": 1,
+  "pillar_heights": 2, "bev_window": 2, "gs_stride": 2, "sky_resolution": 8,
+  "checkpointing": false
+}

@@ -1,0 +1,10 @@
+{
+  "image_size": 518,
+  "output_size": 259,
+  "aggregate_grid": 18,
+  "dense_channels": 128,
+  "voxel_size": 0.4,
+  "bev_grid": [38, 75],
+  "gs_stride": 4,
+  "checkpointing": true
+}
