@@ -48,10 +48,9 @@ def voxel_labels(points, semantics, confidence, config, free_points=None, origin
 
 
 @torch.inference_mode()
-def label_frame(points, cameras, extrinsics, semantic_logits, config, point_limit=500000):
+def label_frame(points, cameras, extrinsics, semantic_logits, config):
     """Project aggregate surfaces with a range z-buffer and visibility-tested semantic votes."""
     n = config.output_size
-    points = points[:point_limit]
     device = semantic_logits.device
     tensor = torch.as_tensor(points, device=device, dtype=torch.float32)
     grid, visible = project(tensor[None, :, None], cameras[None], extrinsics[None])
