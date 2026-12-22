@@ -23,7 +23,7 @@ class PAIWindows(Dataset):
             directory = self.root / "prepared" / identifier
             metadata = json.loads((directory / "clip.json").read_text())
             provenance = json.loads((directory / "label_provenance.json").read_text()) if split != "test" else None
-            if provenance is not None:
+            if provenance is not None and config.scene_heads:
                 original = provenance["config"]
                 for name in ("occupancy_roi", "voxel_size", "occupancy_classes"):
                     if original[name] != json.loads(json.dumps(getattr(config, name))):
@@ -63,13 +63,13 @@ class PAIWindows(Dataset):
             images=torch.stack(images),
             depth=depth,
             semantics=semantics,
-            occupied=tensor(labels["occupied"]).long(),
-            free=tensor(labels["free"]).long(),
-            occupancy_semantics=tensor(labels["occupancy_semantics"]).long(),
             cameras=torch.tensor(metadata["camera_packs"], dtype=torch.float32),
             capture_times=torch.tensor(frame["capture_us"], dtype=torch.float64) / 1e6,
             time=torch.tensor(frame["time_us"] / 1e6, dtype=torch.float64),
         )
+        if self.config.scene_heads:
+            for name in ("occupied", "free", "occupancy_semantics"):
+                record[name] = tensor(labels[name]).long()
         for key in ("camera_poses", "ego_pose", "boxes", "boxes_world", "velocity", "labels", "track_ids"):
             record[key] = tensor(record[key])
         return record
@@ -93,18 +93,16 @@ class PAIWindows(Dataset):
             boxes_world = frame["boxes_world"].float().clone()
             boxes_world[:, :3] = boxes_world[:, :3] @ reference_inverse[:3, :3].T + reference_inverse[:3, 3]
             boxes_world[:, 6] += torch.atan2(reference_inverse[1, 0], reference_inverse[0, 0])
-            targets.append(
-                {
-                    "boxes": frame["boxes"].float(),
-                    "labels": frame["labels"].long(),
-                    "velocity": frame["velocity"].float(),
-                    "boxes_world": boxes_world,
-                    "track_ids": frame["track_ids"].long(),
-                    "occupied": frame["occupied"],
-                    "free": frame["free"],
-                    "occupancy_semantics": frame["occupancy_semantics"],
-                }
-            )
+            target = {
+                "boxes": frame["boxes"].float(),
+                "labels": frame["labels"].long(),
+                "velocity": frame["velocity"].float(),
+                "boxes_world": boxes_world,
+                "track_ids": frame["track_ids"].long(),
+            }
+            if self.config.scene_heads:
+                target.update({name: frame[name] for name in ("occupied", "free", "occupancy_semantics")})
+            targets.append(target)
         result = {
             name: torch.stack([frame[name] for frame in frames])
             for name in ("images", "depth", "semantics", "cameras", "capture_times", "camera_poses", "ego_reference")

@@ -244,6 +244,8 @@ def perception_loss(output, batch, config):
         batch["extrinsics"][:, None].expand(b, t, v, 4, 4).flatten(0, 1),
         config.detection_classes,
     )
-    losses["occupancy"] = occupancy_loss(output["occupancy"], targets)
-    losses["total"] = losses["geometry"] + 0.1 * losses["detection"] + 0.2 * losses["occupancy"]
+    losses["total"] = losses["geometry"] + 0.1 * losses["detection"]
+    if output["occupancy"]:
+        losses["occupancy"] = occupancy_loss(output["occupancy"], targets)
+        losses["total"] = losses["total"] + 0.2 * losses["occupancy"]
     return losses

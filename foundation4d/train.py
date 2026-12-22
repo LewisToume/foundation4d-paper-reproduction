@@ -23,9 +23,9 @@ from .model import Foundation4D
 
 def configure_stage(model, stage):
     model.requires_grad_(True)
-    if stage in ("perception", "temporal"):
+    if model.gaussian is not None and stage in ("perception", "temporal"):
         model.gaussian.requires_grad_(False)
-    if stage in ("temporal", "gaussian", "joint"):
+    if model.config.freeze_encoder or stage in ("temporal", "gaussian", "joint"):
         model.encoder.requires_grad_(False)
     if stage == "gaussian":
         model.requires_grad_(False)
@@ -86,6 +86,8 @@ def main():
     torch.manual_seed(args.seed + rank)
     config = Config.load(args.config)
     rendering = args.stage in ("gaussian", "joint")
+    if rendering and not config.scene_heads:
+        parser.error("Gaussian and joint stages require scene_heads. Use perception or temporal for GEO+DET.")
     dataset = PAIWindows(args.data, "train", config, args.window, render_targets=rendering)
     validation = PAIWindows(args.data, "val", config, args.window, render_targets=rendering)
     if {m[1]["clip_id"] for m in dataset.clips} & {m[1]["clip_id"] for m in validation.clips}:
@@ -125,7 +127,7 @@ def main():
     start = 0
     if args.resume:
         if (
-            checkpoint["config"] != asdict(config)
+            asdict(Config(**checkpoint["config"])) != asdict(config)
             or checkpoint["stage"] != args.stage
             or len(checkpoint["rng_states"]) != world
         ):

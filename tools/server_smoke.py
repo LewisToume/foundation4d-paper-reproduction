@@ -24,6 +24,8 @@ def main():
     parser.add_argument("--output", type=Path, default=Path("runs/server_smoke.json"))
     args = parser.parse_args()
     config = Config.load(args.config)
+    if args.gpu_render and not config.scene_heads:
+        parser.error("--gpu-render requires scene_heads")
     data = PAIWindows(args.data, "train", config, window=2, render_targets=args.gpu_render)
     sample = to_device(collate([data[0]]), "cuda")
     model = Foundation4D(config).cuda().train()
@@ -44,11 +46,16 @@ def main():
     if not all(torch.isfinite(value) for value in losses.values()):
         raise FloatingPointError("Nonfinite server smoke loss")
     gradients = {}
-    for name in ("aggregator", "geometry", "detection", "occupancy", "gaussian"):
+    required = ["aggregator", "geometry", "detection"]
+    if config.scene_heads:
+        required.append("occupancy")
+    if args.gpu_render:
+        required.append("gaussian")
+    for name in required:
         gradients[name] = float(
             sum(p.grad.float().square().sum() for p in getattr(model, name).parameters() if p.grad is not None)
         )
-    if not all(gradients[name] > 0 for name in ("aggregator", "geometry", "detection", "occupancy")):
+    if not all(value > 0 for value in gradients.values()):
         raise RuntimeError(f"Disconnected task gradient: {gradients}")
     report = {
         "torch": torch.__version__,

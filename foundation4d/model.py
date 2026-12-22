@@ -4,7 +4,7 @@ from torch import nn
 from .backbone import Aggregator, ImageEncoder
 from .detection import DetectionHead
 from .gaussian import GaussianHead
-from .heads import FeaturePyramid, GeometryHead
+from .heads import FeaturePyramid, GeometryHead, TopDownFeaturePyramid
 from .occupancy import OccupancyHead
 
 
@@ -15,10 +15,11 @@ class Foundation4D(nn.Module):
         self.encoder = ImageEncoder(config)
         self.aggregator = Aggregator(config)
         self.geometry = GeometryHead(config)
-        self.pyramid = FeaturePyramid(config)
+        pyramid = TopDownFeaturePyramid if config.reference_architecture else FeaturePyramid
+        self.pyramid = pyramid(config)
         self.detection = DetectionHead(config)
-        self.occupancy = OccupancyHead(config)
-        self.gaussian = GaussianHead(config, self.geometry.depth)
+        self.occupancy = OccupancyHead(config) if config.scene_heads else None
+        self.gaussian = GaussianHead(config, self.geometry.depth) if config.scene_heads else None
 
     def forward(self, batch, gaussians=False, occupancy=True, gaussian_poses=None, actors=None):
         images = batch["images"]
@@ -36,7 +37,7 @@ class Foundation4D(nn.Module):
         detection = self.detection(pyramid, cameras, extrinsics, targets)
         # Dense occupancy is decoded one timestamp at a time, as in the paper runtime configuration.
         occ = []
-        if occupancy:
+        if occupancy and self.occupancy is not None:
             for index in range(b * t):
                 occ.append(
                     self.occupancy(
@@ -47,6 +48,8 @@ class Foundation4D(nn.Module):
                 )
         output = {"geometry": geometry, "detection": detection, "occupancy": occ}
         if gaussians:
+            if self.gaussian is None:
+                raise ValueError("Gaussian reconstruction requires a configuration with scene_heads enabled")
             with torch.autocast(images.device.type, enabled=False):
                 output["gaussian"] = self.gaussian(
                     shared_fp,

@@ -83,6 +83,17 @@ class Config:
     checkpointing: bool = True
     gs_stride: int = 1
     sky_resolution: int = 64
+    reference_architecture: bool = False
+    scene_heads: bool = True
+    freeze_encoder: bool = False
+    fpn_levels: int = 3
+    pose_layers: int = 4
+    pose_heads: int = 16
+    pose_iterations: int = 4
+    aggregate_rope_frequency: float = 100.0
+    aggregate_qk_norm: bool = True
+    detection_ffn_ratio: int = 2
+    detection_dropout: float = 0.1
 
     @classmethod
     def load(cls, path):

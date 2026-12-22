@@ -82,6 +82,20 @@ NPROC=3 STAGE=joint RUN=runs/joint STEPS=200 INITIALIZE=runs/gaussian/last.pt ba
 
 训练使用 BF16、每卡一个窗口、梯度累积、梯度检查点和 ZeroRedundancyOptimizer 分片 AdamW 状态。各阶段保存 `last.pt`、`config.json`、`metrics.jsonl` 和 `validation.jsonl`。分片保存时所有 rank 必须参与。恢复同阶段可设置 `RESUME=runs/perception/last.pt`。跨阶段使用 `INITIALIZE` 并按新阶段初始化优化器。
 
+## 毕设几何与三维检测配置
+
+`configs/thesis.json` 采用预训练 DINOv2 ViT-L/14，初始冻结编码器，输入与深度输出均为 518×518。聚合保留 37×37 token 网格，执行 16 组图像内及跨相机/跨时间注意力。二维 RoPE 的基础频率 100 和 QK 归一化取自 VGGT 参考配置。
+
+- Rig/Ego 各用独立的 4 层 Transformer 和 7 维位姿回归，使用 2048 维拼接特征与 4 轮反馈细化。
+- 深度、辅助点图与语义各用四级 DPT，从第 4、8、12、16 组获取特征。输出分别为 2、4、21 通道。
+- 四尺度 FPN 结合图像特征和上下文特征，3D 检测使用 900 个查询和 6 层 256 维解码器。8 个自注意力头、512 维 FFN、0.1 dropout 和每尺度 4 个采样点为复现初值。
+
+此配置训练几何与三维检测，推理接入已有的位姿图优化和离线跟踪。做边界与远距离深度实验时，建议在 518×518 网格重新生成 LiDAR 投影标签。毕设结构使用新的参数形状，使用 DINOv2 预训练初始化后开始新的训练。
+
+```bash
+CONFIG=configs/thesis.json DATA_ROOT=data/pai-small NPROC=3 RUN=runs/thesis bash scripts/train.sh --lr 1e-4
+```
+
 ## 原文配置与 3090 配置
 
 | 参数 | `paper.json` | `3090.json` |

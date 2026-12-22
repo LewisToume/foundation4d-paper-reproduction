@@ -51,8 +51,8 @@ def validate(model, dataset, device, max_windows=None):
                     (ratio < 1.25).sum(),
                 ]
             annotation = batch["targets"][0][time]
-            cells = annotation["occupied"]
-            if len(cells):
+            if output["occupancy"] and len(annotation["occupied"]):
+                cells = annotation["occupied"]
                 x, y, z = cells.unbind(-1)
                 pred = output["occupancy"][time]["semantic"][0, x, y, z].argmax(-1).cpu().numpy()
                 truth = annotation["occupancy_semantics"].cpu().numpy()
@@ -87,7 +87,12 @@ def validate(model, dataset, device, max_windows=None):
         if present.any()
         else None,
         "nearest_same_class_detection_recall_2m": float(np.mean(np.asarray(centers) < 2)) if centers else None,
-        "protocol": "Depth and observed occupied voxels; teacher semantics on train/val, released labels on test. Detection center recall is diagnostic.",
+        "protocol": (
+            "Depth and observed occupied voxels; teacher semantics on train/val, released labels on test. "
+            "Detection center recall is diagnostic."
+            if model.config.scene_heads
+            else "Metric Z-depth and diagnostic 2 m same-class detection center recall."
+        ),
     }
 
 

@@ -10,19 +10,23 @@ def rotate_pairs(value):
 
 
 class Attention(nn.Module):
-    def __init__(self, width, heads):
+    def __init__(self, width, heads, qk_norm=False, rope_frequency=100.0):
         super().__init__()
         self.heads = heads
+        self.rope_frequency = rope_frequency
+        self.q_norm = nn.LayerNorm(width // heads) if qk_norm else nn.Identity()
+        self.k_norm = nn.LayerNorm(width // heads) if qk_norm else nn.Identity()
         self.qkv = nn.Linear(width, 3 * width)
         self.output = nn.Linear(width, width)
 
     def forward(self, tokens, positions=None):
         b, n, c = tokens.shape
         q, k, v = self.qkv(tokens).reshape(b, n, 3, self.heads, c // self.heads).permute(2, 0, 3, 1, 4).unbind(0)
+        q, k = self.q_norm(q).to(v.dtype), self.k_norm(k).to(v.dtype)
         if positions is not None:
             # 2D rotary embeddings; special-token coordinates are zero.
             half = q.shape[-1] // 2
-            frequency = 100.0 ** (-torch.arange(0, half, 2, device=q.device).float() / half)
+            frequency = self.rope_frequency ** (-torch.arange(0, half, 2, device=q.device).float() / half)
             angle = (positions.float()[..., None] * frequency).flatten(-2).repeat_interleave(2, -1)
             cosine, sine = angle.cos()[:, None].to(q.dtype), angle.sin()[:, None].to(q.dtype)
             q, k = q * cosine + rotate_pairs(q) * sine, k * cosine + rotate_pairs(k) * sine
@@ -30,10 +34,10 @@ class Attention(nn.Module):
 
 
 class Block(nn.Module):
-    def __init__(self, width, heads):
+    def __init__(self, width, heads, qk_norm=False, rope_frequency=100.0):
         super().__init__()
         self.norm1, self.norm2 = nn.LayerNorm(width), nn.LayerNorm(width)
-        self.attention = Attention(width, heads)
+        self.attention = Attention(width, heads, qk_norm, rope_frequency)
         self.mlp = nn.Sequential(nn.Linear(width, 4 * width), nn.GELU(), nn.Linear(4 * width, width))
         self.scale1, self.scale2 = nn.Parameter(torch.ones(width) * 0.01), nn.Parameter(torch.ones(width) * 0.01)
 
@@ -82,13 +86,21 @@ class Aggregator(nn.Module):
         super().__init__()
         self.config = config
         self.special = nn.Parameter(torch.randn(1, 1, 1, 6, config.width) * 0.02)
-        self.local = nn.ModuleList(Block(config.width, config.aggregate_heads) for _ in range(config.aggregate_layers))
-        self.group = nn.ModuleList(Block(config.width, config.aggregate_heads) for _ in range(config.aggregate_layers))
+        args = (
+            config.width,
+            config.aggregate_heads,
+            config.reference_architecture and config.aggregate_qk_norm,
+            config.aggregate_rope_frequency,
+        )
+        self.local = nn.ModuleList(Block(*args) for _ in range(config.aggregate_layers))
+        self.group = nn.ModuleList(Block(*args) for _ in range(config.aggregate_layers))
 
     def forward(self, features):
         b, t, v, c, h, w = features.shape
         size = self.config.aggregate_grid
-        patches = F.interpolate(features.flatten(0, 2), (size, size), mode="bilinear", align_corners=False)
+        patches = features.flatten(0, 2)
+        if (h, w) != (size, size):
+            patches = F.interpolate(patches, (size, size), mode="bilinear", align_corners=False)
         patches = patches.flatten(2).transpose(1, 2).reshape(b, t, v, size * size, c)
         tokens = torch.cat((self.special.expand(b, t, v, -1, -1), patches), 3)
         n = tokens.shape[3]
@@ -106,6 +118,7 @@ class Aggregator(nn.Module):
             )
 
         snapshots = []
+        readout_groups = {max(0, (i + 1) * len(self.local) // 4 - 1) for i in range(4)}
         for index, (local, group) in enumerate(zip(self.local, self.group)):
             within = apply(local, tokens.reshape(b * t * v, n, c), position).reshape(b, t, v, n, c)
             if index % 2 == 0:
@@ -116,7 +129,7 @@ class Aggregator(nn.Module):
                 grouped = within.transpose(1, 2).reshape(b * v, t * n, c)
                 coords = position[: b * v].repeat(1, t, 1)
                 tokens = apply(group, grouped, coords).reshape(b, v, t, n, c).transpose(1, 2)
-            if index in {max(0, (i + 1) * len(self.local) // 4 - 1) for i in range(4)}:
+            if index in readout_groups:
                 snapshots.append(torch.cat((within, tokens), -1))
         # Four intermediate maps for independently parameterized DPT decoders.
         while len(snapshots) < 4:
@@ -124,10 +137,11 @@ class Aggregator(nn.Module):
         maps = [
             x[:, :, :, 6:].flatten(0, 2).transpose(1, 2).reshape(b * t * v, 2 * c, size, size) for x in snapshots[-4:]
         ]
+        pose_tokens = snapshots[-1] if self.config.reference_architecture else tokens
         return {
             "maps": maps,
-            "rig": tokens[:, 0, :, 0],
-            "ego": tokens[:, :, 0, 1],
+            "rig": pose_tokens[:, 0, :, 0],
+            "ego": pose_tokens[:, :, 0, 1],
             "context": tokens[:, :, :, 6:].mean(3),
         }
 

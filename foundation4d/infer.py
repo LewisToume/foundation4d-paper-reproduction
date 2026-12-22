@@ -58,6 +58,8 @@ def main():
         parser.error("Require 0 < overlap < window")
     checkpoint = torch.load(args.checkpoint, map_location="cpu", weights_only=True)
     config = replace(Config(**checkpoint["config"]), pretrained_encoder=False)
+    if args.gaussians and not config.scene_heads:
+        parser.error("--gaussians requires a checkpoint with scene_heads enabled")
     model = Foundation4D(config).to(args.device).eval()
     model.load_state_dict(checkpoint["model"])
     directory = args.data / "prepared" / args.clip
@@ -84,8 +86,11 @@ def main():
                     "camera_relation": camera_relation[0, local].cpu(),
                     "semantic": output["geometry"]["semantics"][0, local].argmax(1).cpu(),
                     "detection": {k: v.cpu().numpy() for k, v in detections[local].items()},
-                    "occupancy": {k: v.cpu() for k, v in output["occupancy"][local].items() if k != "bev"},
                 }
+                if output["occupancy"]:
+                    selected[index]["occupancy"] = {
+                        k: v.cpu() for k, v in output["occupancy"][local].items() if k != "bev"
+                    }
         for offset in (1, 2, 4, 8):
             for i in range(stop - start - offset):
                 j = i + offset
@@ -124,16 +129,19 @@ def main():
         points, valid = pointmap(
             record["depth"], torch.tensor(metadata["camera_packs"], dtype=torch.float32), global_camera
         )
-        np.savez_compressed(
-            args.output / f"{index:05d}.npz",
+        arrays = dict(
             depth=record["depth"].numpy(),
             semantics=record["semantic"].numpy(),
             pointmap_world=points.numpy(),
             pointmap_valid=valid.numpy(),
             camera_to_world=global_camera.numpy(),
-            occupancy_binary=(record["occupancy"]["binary"][0].sigmoid() > 0.5).numpy(),
-            occupancy_semantics=record["occupancy"]["semantic"][0].argmax(-1).numpy(),
         )
+        if "occupancy" in record:
+            arrays.update(
+                occupancy_binary=(record["occupancy"]["binary"][0].sigmoid() > 0.5).numpy(),
+                occupancy_semantics=record["occupancy"]["semantic"][0].argmax(-1).numpy(),
+            )
+        np.savez_compressed(args.output / f"{index:05d}.npz", **arrays)
     if args.gaussians:
         from .gaussian import render
 

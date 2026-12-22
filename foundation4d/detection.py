@@ -16,8 +16,9 @@ class ProjectiveAttention(nn.Module):
         super().__init__()
         c = config.neck_channels
         self.points = config.sampling_points
-        self.offsets = nn.Linear(c, 3 * 3 * self.points)
-        self.weights = nn.Linear(c, 6 * 3 * self.points)
+        self.levels = config.fpn_levels
+        self.offsets = nn.Linear(c, self.levels * self.points * 3)
+        self.weights = nn.Linear(c, 6 * self.levels * self.points)
         self.output = nn.Linear(c, c)
         nn.init.zeros_(self.offsets.weight)
         nn.init.normal_(self.offsets.bias, std=0.5)
@@ -25,9 +26,9 @@ class ProjectiveAttention(nn.Module):
     def forward(self, queries, references, pyramid, cameras, extrinsics):
         b, q, c = queries.shape
         views = cameras.shape[1]
-        offsets = self.offsets(queries).reshape(b, q, 3, self.points, 3)
+        offsets = self.offsets(queries).reshape(b, q, self.levels, self.points, 3)
         locations = references[:, :, None, None] + offsets
-        weights = self.weights(queries).reshape(b, q, 6, 3, self.points)[:, :, :views]
+        weights = self.weights(queries).reshape(b, q, 6, self.levels, self.points)[:, :, :views]
         sampled_levels, valid_levels = [], []
         for level, features in enumerate(pyramid):
             grid, valid = project(locations[:, :, level], cameras, extrinsics)
@@ -44,12 +45,22 @@ class DetectionLayer(nn.Module):
     def __init__(self, config):
         super().__init__()
         c = config.neck_channels
-        self.self_attention = nn.MultiheadAttention(c, config.detection_heads, dropout=0, batch_first=True)
+        self.reference_architecture = config.reference_architecture
+        dropout = config.detection_dropout if self.reference_architecture else 0
+        hidden = c * (config.detection_ffn_ratio if self.reference_architecture else 4)
+        self.self_attention = nn.MultiheadAttention(c, config.detection_heads, dropout=dropout, batch_first=True)
         self.cross = ProjectiveAttention(config)
         self.norms = nn.ModuleList(nn.LayerNorm(c) for _ in range(3))
-        self.ffn = nn.Sequential(nn.Linear(c, 4 * c), nn.ReLU(), nn.Linear(4 * c, c))
+        self.ffn = nn.Sequential(nn.Linear(c, hidden), nn.ReLU(), nn.Linear(hidden, c))
+        self.dropout = nn.Dropout(dropout)
 
     def forward(self, x, position, references, pyramid, cameras, extrinsics, mask=None):
+        if self.reference_architecture:
+            q = x + position
+            attended = self.self_attention(q, q, x, attn_mask=mask, need_weights=False)[0]
+            x = self.norms[0](x + self.dropout(attended))
+            x = self.norms[1](x + self.cross(x + position, references, pyramid, cameras, extrinsics))
+            return self.norms[2](x + self.dropout(self.ffn(x)))
         q = self.norms[0](x) + position
         x = x + self.self_attention(q, q, self.norms[0](x), attn_mask=mask, need_weights=False)[0]
         x = x + self.cross(self.norms[1](x) + position, references, pyramid, cameras, extrinsics)

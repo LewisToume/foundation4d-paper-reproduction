@@ -1,7 +1,9 @@
+import torch
 from torch import nn
 from torch.nn import functional as F
 
-from .backbone import DPTDecoder
+from .backbone import Block
+from .dpt import make_dpt
 from .geometry import interpolate_poses, inverse, quaternion_matrix, transform
 
 
@@ -22,14 +24,46 @@ class PoseHead(nn.Module):
         return inverse(transform(quaternion_matrix(quaternion), values[..., :3] * 40))
 
 
+class IterativePoseHead(nn.Module):
+    def __init__(self, config):
+        super().__init__()
+        width = 2 * config.width
+        self.iterations = config.pose_iterations
+        self.token_norm = nn.LayerNorm(width)
+        self.adaptive_norm = nn.LayerNorm(width, elementwise_affine=False, eps=1e-6)
+        self.trunk = nn.Sequential(*(Block(width, config.pose_heads) for _ in range(config.pose_layers)))
+        self.trunk_norm = nn.LayerNorm(width)
+        self.empty_pose = nn.Parameter(torch.zeros(1, 1, 7))
+        self.pose_embedding = nn.Linear(7, width)
+        self.modulation = nn.Sequential(nn.SiLU(), nn.Linear(width, 3 * width))
+        self.regressor = nn.Sequential(nn.Linear(width, width // 2), nn.GELU(), nn.Linear(width // 2, 7))
+        nn.init.normal_(self.regressor[-1].weight, std=0.001)
+        nn.init.zeros_(self.regressor[-1].bias)
+
+    def forward(self, tokens):
+        tokens = self.token_norm(tokens)
+        normalized = self.adaptive_norm(tokens)
+        estimate = None
+        for _ in range(self.iterations):
+            prior = self.empty_pose.expand(*tokens.shape[:2], -1) if estimate is None else estimate.detach()
+            shift, scale, gate = self.modulation(self.pose_embedding(prior)).chunk(3, dim=-1)
+            value = self.trunk(tokens + gate * (normalized * (1 + scale) + shift))
+            delta = self.regressor(self.trunk_norm(value))
+            estimate = delta if estimate is None else estimate + delta
+        estimate = estimate.float()
+        quaternion = F.normalize(estimate[..., 3:] + estimate.new_tensor([1, 0, 0, 0]), dim=-1)
+        return inverse(transform(quaternion_matrix(quaternion), estimate[..., :3] * 40))
+
+
 class GeometryHead(nn.Module):
     def __init__(self, config):
         super().__init__()
-        self.rig = PoseHead(config)
-        self.ego = PoseHead(config)
-        self.depth = DPTDecoder(config, 2)
-        self.points = DPTDecoder(config, 4)
-        self.semantic = DPTDecoder(config, config.semantics)
+        pose_head = IterativePoseHead if config.reference_architecture else PoseHead
+        self.rig = pose_head(config)
+        self.ego = pose_head(config)
+        self.depth = make_dpt(config, 2)
+        self.points = make_dpt(config, 4)
+        self.semantic = make_dpt(config, config.semantics)
 
     def forward(self, shared, times, capture_times):
         b, t, v = capture_times.shape
@@ -61,7 +95,7 @@ class FeaturePyramid(nn.Module):
         self.raw = nn.Conv2d(config.width, config.neck_channels, 1)
         self.context = nn.Conv2d(2 * config.width, config.neck_channels, 1)
         self.smooth = nn.ModuleList(
-            nn.Conv2d(config.neck_channels, config.neck_channels, 3, padding=1) for _ in range(3)
+            nn.Conv2d(config.neck_channels, config.neck_channels, 3, padding=1) for _ in range(config.fpn_levels)
         )
 
     def forward(self, raw, maps):
@@ -75,3 +109,25 @@ class FeaturePyramid(nn.Module):
             )
             levels.append(layer(feature))
         return levels
+
+
+class TopDownFeaturePyramid(nn.Module):
+    def __init__(self, config):
+        super().__init__()
+        c = config.neck_channels
+        count = config.fpn_levels
+        self.raw = nn.ModuleList(nn.Conv2d(config.width, c, 1) for _ in range(count))
+        self.context = nn.ModuleList(nn.Conv2d(2 * config.width, c, 1) for _ in range(count))
+        self.smooth = nn.ModuleList(nn.Conv2d(c, c, 3, padding=1) for _ in range(count))
+
+    def forward(self, raw, maps):
+        levels = []
+        value = None
+        for index in reversed(range(len(self.smooth))):
+            size = tuple(max(1, n // (2**index)) for n in raw.shape[-2:])
+            fine = self.raw[index](F.adaptive_avg_pool2d(raw, size))
+            context = self.context[index](maps[-1 - index])
+            lateral = fine + F.interpolate(context, size, mode="bilinear", align_corners=False)
+            value = lateral if value is None else lateral + F.interpolate(value, size, mode="nearest")
+            levels.append(self.smooth[index](value))
+        return list(reversed(levels))

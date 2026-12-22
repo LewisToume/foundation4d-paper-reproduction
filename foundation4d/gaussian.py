@@ -4,7 +4,7 @@ import torch
 from torch import nn
 from torch.nn import functional as F
 
-from .backbone import DPTDecoder
+from .dpt import make_dpt
 from .geometry import camera_rays, inverse, matrix_quaternion, pointmap, quaternion_matrix
 
 
@@ -28,7 +28,7 @@ class GaussianHead(nn.Module):
         super().__init__()
         self.config = config
         self.depth = copy.deepcopy(geometry_depth)
-        self.attributes = DPTDecoder(config, 14)  # RGB residual3, scale3, quaternion4, opacity1, normal3
+        self.attributes = make_dpt(config, 14)  # RGB residual3, scale3, quaternion4, opacity1, normal3
         self.sky_seed = nn.Linear(config.width, 6 * 32 * 4 * 4)
         self.sky_decoder = nn.Sequential(nn.Conv2d(32, 32, 3, padding=1), nn.GELU(), nn.Conv2d(32, 3, 1))
         self.affine = nn.Linear(config.width, 12)
