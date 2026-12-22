@@ -1,0 +1,16 @@
+{
+  "extends": "thesis.json",
+  "dataset": "waymo",
+  "camera_count": 5,
+  "detection_classes": 4,
+  "semantics": 28,
+  "semantic_ignore": 255,
+  "detection_roi": [
+    -80,
+    -80,
+    -5,
+    80,
+    80,
+    8
+  ]
+}

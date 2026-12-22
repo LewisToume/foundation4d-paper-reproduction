@@ -12,7 +12,25 @@ def tensor(value):
     return torch.from_numpy(np.asarray(value).copy())
 
 
-class PAIWindows(Dataset):
+def check_dataset(metadata, config):
+    source = metadata.get("dataset", "pai")
+    if source != config.dataset:
+        raise ValueError(f"Clip uses {source} but model config requests {config.dataset}")
+    if source == "waymo" and (
+        metadata["image_size"] != config.output_size or list(metadata["detection_roi"]) != list(config.detection_roi)
+    ):
+        raise ValueError("Waymo resolution/ROI differs from prepared labels. Prepare a new output with this config.")
+    if source == "waymo" and (
+        config.scene_heads
+        or config.camera_count != 5
+        or config.detection_classes != 4
+        or config.semantics != 28
+        or config.semantic_ignore != 255
+    ):
+        raise ValueError("Waymo clips require the five-camera Waymo GEO+DET config")
+
+
+class PreparedWindows(Dataset):
     def __init__(self, root, split, config, window=4, step=1, render_targets=False):
         self.root = Path(root)
         self.config = config
@@ -22,9 +40,9 @@ class PAIWindows(Dataset):
         for identifier in (self.root / f"{split}.txt").read_text().split():
             directory = self.root / "prepared" / identifier
             metadata = json.loads((directory / "clip.json").read_text())
-            provenance = json.loads((directory / "label_provenance.json").read_text()) if split != "test" else None
-            if provenance is not None and config.scene_heads:
-                original = provenance["config"]
+            check_dataset(metadata, config)
+            if split != "test" and config.scene_heads:
+                original = json.loads((directory / "label_provenance.json").read_text())["config"]
                 for name in ("occupancy_roi", "voxel_size", "occupancy_classes"):
                     if original[name] != json.loads(json.dumps(getattr(config, name))):
                         raise ValueError(f"Label/model geometry mismatch: {name}")
@@ -100,6 +118,9 @@ class PAIWindows(Dataset):
                 "boxes_world": boxes_world,
                 "track_ids": frame["track_ids"].long(),
             }
+            if "image_boxes" in frame:
+                target["image_boxes"] = tensor(frame["image_boxes"]).float()
+                target["image_labeled"] = tensor(frame["image_labeled"]).bool()
             if self.config.scene_heads:
                 target.update({name: frame[name] for name in ("occupied", "free", "occupancy_semantics")})
             targets.append(target)
@@ -127,6 +148,9 @@ class PAIWindows(Dataset):
                 render_frames.append(frame)
             result["render_frames"] = render_frames
         return result
+
+
+PAIWindows = PreparedWindows  # compatibility with existing callers
 
 
 def collate(samples):

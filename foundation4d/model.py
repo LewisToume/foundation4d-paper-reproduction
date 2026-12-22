@@ -4,6 +4,7 @@ from torch import nn
 from .backbone import Aggregator, ImageEncoder
 from .detection import DetectionHead
 from .gaussian import GaussianHead
+from .geometry import interpolate_poses, inverse
 from .heads import FeaturePyramid, GeometryHead, TopDownFeaturePyramid
 from .occupancy import OccupancyHead
 
@@ -34,6 +35,15 @@ class Foundation4D(nn.Module):
         targets = [frame for sequence in batch["targets"] for frame in sequence] if "targets" in batch else None
         cameras = batch["cameras"].flatten(0, 1)
         extrinsics = batch["extrinsics"][:, None].expand(b, t, v, 4, 4).flatten(0, 1)
+        if self.config.dataset == "waymo":
+            # Bring each calibrated camera at capture time into the front-image vehicle frame.
+            # Use predicted motion at both train and inference time.
+            with torch.autocast(images.device.type, enabled=False):
+                ego = geometry["ego"].detach()
+                capture = interpolate_poses(ego, batch["times"], batch["capture_times"])
+                anchor = batch["extrinsics"][:, None, :1]
+                relative = anchor @ inverse(ego[:, :, None]) @ capture @ inverse(anchor)
+                extrinsics = (relative @ batch["extrinsics"][:, None]).flatten(0, 1)
         detection = self.detection(pyramid, cameras, extrinsics, targets)
         # Dense occupancy is decoded one timestamp at a time, as in the paper runtime configuration.
         occ = []

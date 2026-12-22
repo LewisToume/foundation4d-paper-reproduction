@@ -1,4 +1,4 @@
-"""Three-stage PAI reproduction training, DDP and sharded AdamW optimizer state."""
+"""Multi-stage Foundation4D training, DDP and sharded AdamW optimizer state."""
 
 import argparse
 import json
@@ -16,7 +16,7 @@ from torch.nn.parallel import DistributedDataParallel
 from torch.utils.data import DataLoader, DistributedSampler
 
 from .config import Config
-from .data import PAIWindows, collate, to_device
+from .data import PreparedWindows, collate, to_device
 from .losses import perception_loss
 from .model import Foundation4D
 
@@ -59,7 +59,7 @@ def save_checkpoint(path, model, optimizer, step, args, states):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data", type=Path, required=True)
-    parser.add_argument("--config", type=Path, default=Path("configs/3090.json"))
+    parser.add_argument("--config", type=Path, default=Path("configs/waymo-3090.json"))
     parser.add_argument("--stage", choices=("perception", "temporal", "gaussian", "joint"), default="perception")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--initialize", type=Path)
@@ -88,8 +88,8 @@ def main():
     rendering = args.stage in ("gaussian", "joint")
     if rendering and not config.scene_heads:
         parser.error("Gaussian and joint stages require scene_heads. Use perception or temporal for GEO+DET.")
-    dataset = PAIWindows(args.data, "train", config, args.window, render_targets=rendering)
-    validation = PAIWindows(args.data, "val", config, args.window, render_targets=rendering)
+    dataset = PreparedWindows(args.data, "train", config, args.window, render_targets=rendering)
+    validation = PreparedWindows(args.data, "val", config, args.window, render_targets=rendering)
     if {m[1]["clip_id"] for m in dataset.clips} & {m[1]["clip_id"] for m in validation.clips}:
         raise ValueError("Train and validation clips overlap")
     sampler = DistributedSampler(dataset, num_replicas=world, rank=rank, shuffle=True, seed=args.seed)

@@ -121,10 +121,15 @@ def polynomial(coefficients, value):
 
 
 def camera_rays(camera, height, width):
-    """F-theta pack: cx,cy, forward[6], backward[6], width,height,c,d,e,max_angle."""
+    """Unit optical rays for rectified [fx,fy,cx,cy,W,H] or PAI F-theta calibrations."""
     yy, xx = torch.meshgrid(
         torch.arange(height, device=camera.device), torch.arange(width, device=camera.device), indexing="ij"
     )
+    if camera.shape[-1] == 6:
+        fx, fy, cx, cy, native_w, native_h = camera[..., None, None, :].unbind(-1)
+        x = ((xx + 0.5) * native_w / width - 0.5 - cx) / fx
+        y = ((yy + 0.5) * native_h / height - 0.5 - cy) / fy
+        return F.normalize(torch.stack((x, y, torch.ones_like(x)), -1), dim=-1)
     px = (xx + 0.5) / width * camera[..., 14, None, None] - 0.5 - camera[..., 0, None, None]
     py = (yy + 0.5) / height * camera[..., 15, None, None] - 0.5 - camera[..., 1, None, None]
     c, d, e = (camera[..., i, None, None] for i in (16, 17, 18))
@@ -140,6 +145,14 @@ def project(points, cameras, extrinsics):
     local = torch.einsum(
         "bvji,bvqpj->bvqpi", c2r[..., :3, :3], points[:, None] - c2r[..., :3, 3, None, None].movedim(-3, -1)
     )
+    if cameras.shape[-1] == 6:
+        fx, fy, cx, cy, width, height = cameras[:, :, None, None, :].unbind(-1)
+        x, y, z = local.float().unbind(-1)
+        u = fx * x / z.clamp_min(1e-4) + cx
+        v = fy * y / z.clamp_min(1e-4) + cy
+        grid = torch.stack((2 * (u + 0.5) / width - 1, 2 * (v + 0.5) / height - 1), -1)
+        visible = (z > 1e-4) & (grid.abs() <= 1).all(-1)
+        return torch.where(visible[..., None], grid, 2.0), visible
     radius = local[..., :2].square().sum(-1).clamp_min(1e-12).sqrt()
     theta = torch.atan2(radius, local[..., 2])
     distance = polynomial(cameras[:, :, None, None, 2:8], theta)

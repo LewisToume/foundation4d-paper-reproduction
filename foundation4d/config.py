@@ -51,6 +51,9 @@ SEMANTIC_CLASSES = (
 
 @dataclass
 class Config:
+    dataset: str = "pai"
+    camera_count: int = 6
+    semantic_ignore: int = 20
     image_size: int = 1036
     output_size: int = 518
     patch: int = 14

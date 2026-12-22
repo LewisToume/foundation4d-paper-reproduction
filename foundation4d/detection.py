@@ -18,7 +18,8 @@ class ProjectiveAttention(nn.Module):
         self.points = config.sampling_points
         self.levels = config.fpn_levels
         self.offsets = nn.Linear(c, self.levels * self.points * 3)
-        self.weights = nn.Linear(c, 6 * self.levels * self.points)
+        self.views = config.camera_count
+        self.weights = nn.Linear(c, self.views * self.levels * self.points)
         self.output = nn.Linear(c, c)
         nn.init.zeros_(self.offsets.weight)
         nn.init.normal_(self.offsets.bias, std=0.5)
@@ -28,7 +29,7 @@ class ProjectiveAttention(nn.Module):
         views = cameras.shape[1]
         offsets = self.offsets(queries).reshape(b, q, self.levels, self.points, 3)
         locations = references[:, :, None, None] + offsets
-        weights = self.weights(queries).reshape(b, q, 6, self.levels, self.points)[:, :, :views]
+        weights = self.weights(queries).reshape(b, q, self.views, self.levels, self.points)[:, :, :views]
         sampled_levels, valid_levels = [], []
         for level, features in enumerate(pyramid):
             grid, valid = project(locations[:, :, level], cameras, extrinsics)

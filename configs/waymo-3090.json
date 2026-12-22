@@ -1,0 +1,19 @@
+{
+  "extends": "waymo.json",
+  "encoder_name": "facebook/dinov2-small",
+  "width": 384,
+  "encoder_depth": 12,
+  "encoder_heads": 6,
+  "image_size": 252,
+  "output_size": 252,
+  "aggregate_grid": 18,
+  "aggregate_layers": 8,
+  "aggregate_heads": 6,
+  "pose_layers": 2,
+  "pose_heads": 12,
+  "pose_iterations": 2,
+  "dense_channels": 64,
+  "neck_channels": 128,
+  "queries": 300,
+  "denoising_groups": 1
+}

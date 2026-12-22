@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import torch
 
 from foundation4d.config import Config
-from foundation4d.data import PAIWindows, collate, to_device
+from foundation4d.data import PreparedWindows, collate, to_device
 from foundation4d.losses import perception_loss
 from foundation4d.model import Foundation4D
 
@@ -19,14 +19,14 @@ from foundation4d.model import Foundation4D
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data", type=Path, required=True)
-    parser.add_argument("--config", type=Path, default=Path("configs/3090.json"))
+    parser.add_argument("--config", type=Path, default=Path("configs/waymo-3090.json"))
     parser.add_argument("--gpu-render", action="store_true")
     parser.add_argument("--output", type=Path, default=Path("runs/server_smoke.json"))
     args = parser.parse_args()
     config = Config.load(args.config)
     if args.gpu_render and not config.scene_heads:
         parser.error("--gpu-render requires scene_heads")
-    data = PAIWindows(args.data, "train", config, window=2, render_targets=args.gpu_render)
+    data = PreparedWindows(args.data, "train", config, window=2, render_targets=args.gpu_render)
     sample = to_device(collate([data[0]]), "cuda")
     model = Foundation4D(config).cuda().train()
     # Freeze image encoder in the first server check to fit a single 24GiB card.

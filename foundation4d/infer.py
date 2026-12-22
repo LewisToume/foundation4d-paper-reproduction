@@ -8,6 +8,7 @@ import torch
 from PIL import Image
 
 from .config import Config
+from .data import check_dataset
 from .detection import decode_detection
 from .geometry import interpolate_poses, inverse, pointmap
 from .model import Foundation4D
@@ -64,6 +65,7 @@ def main():
     model.load_state_dict(checkpoint["model"])
     directory = args.data / "prepared" / args.clip
     metadata = json.loads((directory / "clip.json").read_text())
+    check_dataset(metadata, config)
     count = len(metadata["frames"])
     times = np.array([frame["time_us"] / 1e6 for frame in metadata["frames"]])
     selected = {}
@@ -101,6 +103,8 @@ def main():
         start = stop - args.overlap
     poses = optimize_trajectory(times, factors)
     extrinsics = np.asarray(metadata["extrinsics"])
+    if config.dataset == "waymo":
+        poses = extrinsics[0] @ poses
     rig_poses = poses @ np.linalg.inv(extrinsics[0])
     frames = [selected[index]["detection"] for index in range(count)]
     tracks = track_objects(frames, times, rig_poses)
@@ -108,6 +112,7 @@ def main():
     np.savez_compressed(args.output / "trajectory.npz", times=times, ego_to_world=rig_poses)
     payload = {
         "clip_id": args.clip,
+        "detection_classes": metadata.get("detection_classes"),
         "frames": [
             {
                 "index": i,

@@ -7,7 +7,7 @@ import numpy as np
 import torch
 
 from .config import Config
-from .data import PAIWindows, collate, to_device
+from .data import PreparedWindows, collate, to_device
 from .detection import decode_detection
 from .model import Foundation4D
 
@@ -81,6 +81,7 @@ def validate(model, dataset, device, max_windows=None):
     union = confusion.sum(0) + confusion.sum(1) - confusion.diagonal()
     present = union > 0
     return {
+        "dataset": model.config.dataset,
         "frames": len(seen),
         "depth": depth,
         "observed_occupied_semantic_mIoU": float((confusion.diagonal()[present] / union[present]).mean())
@@ -88,7 +89,9 @@ def validate(model, dataset, device, max_windows=None):
         else None,
         "nearest_same_class_detection_recall_2m": float(np.mean(np.asarray(centers) < 2)) if centers else None,
         "protocol": (
-            "Depth and observed occupied voxels; teacher semantics on train/val, released labels on test. "
+            "Waymo validation: sparse camera Z-depth at projected LiDAR returns; diagnostic same-class center recall on camera-visible synchronized boxes (not official AP/APH)."
+            if model.config.dataset == "waymo"
+            else "Depth and observed occupied voxels; teacher semantics on train/val, released labels on test. "
             "Detection center recall is diagnostic."
             if model.config.scene_heads
             else "Metric Z-depth and diagnostic 2 m same-class detection center recall."
@@ -109,7 +112,7 @@ def main():
     config = replace(Config(**checkpoint["config"]), pretrained_encoder=False)
     model = Foundation4D(config).to(args.device)
     model.load_state_dict(checkpoint["model"])
-    dataset = PAIWindows(args.data, args.split, config, args.window)
+    dataset = PreparedWindows(args.data, args.split, config, args.window)
     report = validate(model, dataset, torch.device(args.device))
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(report, indent=2), encoding="utf-8")
